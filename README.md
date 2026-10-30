@@ -49,6 +49,17 @@ GeneralsOnline Game Services Code provides RESTful web services which act as a r
 - Run GenOnlineService.exe. The service never changes the schema itself and refuses to start while migrations are pending
 - When upgrading, stop the service, run `GenOnlineService migrate --yes`, then start the new version. With multiple instances, the old instances may keep running during the migration only if it is backward compatible, then roll the instances
 
+# Releases
+- Releases are tags on `main` using semantic versioning. The service is in alpha: versions are `0.x`, and a minor version (`0.2` to `0.3`) may contain breaking changes to the client protocol, the configuration or the schema; patch versions only contain fixes
+- A `vX.Y.Z` tag (only plain tags count as versions; any other tag is ignored) builds the linux-x64 artifact (`genonlineservice-<version>-linux-x64.tar.gz` plus its SHA-256, attached to the GitHub release, marked as a pre-release while in `0.x`) and the container image `ghcr.io/<owner>/genonlineservice:<version>` (also tagged with the 8-character commit). `latest` points at the newest release; deployments should still pin an exact version or commit
+- The git tag is the only source of the version (the project file has none) and `GET /healthz` reports it: `0.1.0+<8-character commit>` on the tag `v0.1.0`, `0.1.0+20.<commit>` 20 commits after it, `0.0.0+<commit>` when no `v*` tag is reachable
+- The build always computes it from git (an MSBuild target running `git describe`, there is no override), so it needs the tags and the `.git` directory: CI checks out with `fetch-depth: 0` (and fails a build whose version does not match the commit or tag) and the Docker build copies `.git` into the build stage; a build without git reports `0.0.0+unknown`. In a git worktree `.git` only points into the main repository, so build the image with `scripts/docker-build.sh`, which passes that repository as the `git` build context; a plain `docker build` there stops with that hint. Sentry's release uses the same string. The build also writes it to `version.txt` in the publish output, which CI reads to name the artifact: `genonlineservice-<X.Y.Z>-linux-x64.tar.gz` for tags, the commit otherwise; image tags cannot contain `+`, so they stay the semver tag, the commit, and `main`
+
+# Running The Image
+- The image ships no `appsettings.json` (the sample binds `localhost` with HTTPS, which has no certificate in a container). Mount your own at `/app/appsettings.json` and mount `data/`, `crcfiles/` and `Exceptions/` (`/app/data`, `/app/crcfiles`, `/app/Exceptions`). The container runs as a non-root user, so they must be writable by it, and a mounted `data/` replaces the shipped one: start it from a copy of `GenOnlineService/data`
+- Either leave the `Kestrel` section out of that file, so the image listens on `http://0.0.0.0:8080` (`ASPNETCORE_HTTP_PORTS`), or define a single HTTP endpoint on `0.0.0.0:8080`. Terminate TLS in front of the container
+- Apply the schema with the same mounts: `docker run --rm -v ./appsettings.json:/app/appsettings.json:ro ghcr.io/<owner>/genonlineservice:<version> migrate --yes`
+
 # Upgrading An Existing MySQL/MariaDB Install
 Installs from before migrations existed have their schema from the old `structure.sql`. They keep working on MySQL/MariaDB without recreating anything, but need a one-time baseline so the migrations know the existing tables are already there. Set `db_provider` to `"mysql"` first (it is `"postgres"` when missing).
 - The baseline is the schema of the first migration (the old `structure.sql` plus the `ac_reviews_*` anti cheat tables and the `external_publication` table of `upgrade_20260816_external_leaderboard_publication.sql`). Items added later, such as `web_sessions`, the `google_id`, `google_email` and `permissionslevel` columns of `users` and extra indexes, are created by a later migration. A database that lacks part of the baseline is listed by `--baseline` and you add those items by hand first
@@ -88,3 +99,6 @@ The model is shared, but every provider has its own context (`MySqlAppDbContext`
 - `GenOnlineService migrate` uses the configured `db_provider`, lists the applied and pending migrations and asks for confirmation. It does not start the service. Without `--yes` it refuses to run when input is redirected (e.g. in CI)
 - `GenOnlineService migrate --baseline` is the one-time step for existing MySQL/MariaDB installs described above
 
+# Observability
+
+The service can export OpenTelemetry logs, metrics, and traces over OTLP, with Sentry as an optional destination for errors, logs, and traces.
