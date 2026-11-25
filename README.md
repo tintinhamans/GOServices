@@ -34,7 +34,7 @@ GeneralsOnline Game Services Code provides RESTful web services which act as a r
 - Discord App ID
 - S3 compatible storage
 - STUN + TURN servers
-- MaxMind GeoLite2 databases in `data/`: `GeoLite2-City.mmdb` places players for lobby regions and gives the staff pages the country and city of an address, `GeoLite2-ASN.mmdb` the network (AS number and owner); without them the staff pages show neither and sign-in uses fixed coordinates. The deployment fetches them with geoipupdate (edition ids `GeoLite2-City GeoLite2-ASN`)
+- GeoIP databases in the MaxMind format (MaxMind GeoLite2, or another provider's City and ASN files in that format): the City database places players for lobby regions and gives the staff pages the country and city of an address, the ASN database the network (AS number and owner); without them the staff pages show neither and sign-in uses fixed coordinates. `GeoIP:city_path` and `GeoIP:asn_path` name the files (default `data/GeoLite2-City.mmdb` and `data/GeoLite2-ASN.mmdb`); GeoLite2 can be fetched with geoipupdate (edition ids `GeoLite2-City GeoLite2-ASN`)
 - The IEEE OUI registry `data/oui.tsv` for the MAC vendors of the staff pages, refreshed with `python3 scripts/update-oui.py` (sources in `LICENSE-THIRD-PARTY.md`); without it vendors are unknown and locally administered addresses are still labelled
 
 # How To Build
@@ -42,7 +42,7 @@ GeneralsOnline Game Services Code provides RESTful web services which act as a r
 - Open GenServices.sln
 - Build the solution for x64, Windows (or your architecture & OS if different)
 - Edit appsettings.json and fill out any TODO sections (e.g. token settings, database settings)
-- Set `Service:environment` to the deploy environment: `live`, `test` or `dev` (`Service__environment` as an environment variable). Flag targeting on `environment` and the Sentry environment use it. On an ASP.NET Development host it defaults to `dev`; on any other host a missing or unknown value stops the service at startup, so a live copy never reports itself as test or dev. It is separate from the ASP.NET environment (`ASPNETCORE_ENVIRONMENT`), whose framework names `Development` and `Production` only switch framework behaviour such as ephemeral keys
+- Set `Service:environment` to the name of the deploy environment, for example `live`, `test` or `staging` (`Service__environment` as an environment variable): 1 to 32 lower case letters, digits and dashes, starting with a letter. Flag targeting on `environment` and the Sentry environment use it. On an ASP.NET Development host it defaults to `dev`; on any other host a missing or malformed value stops the service at startup, so a copy never reports itself under a name nobody set. It is separate from the ASP.NET environment (`ASPNETCORE_ENVIRONMENT`), whose framework names `Development` and `Production` only switch framework behaviour such as ephemeral keys
 - Choose the database in the `Database` section of appsettings.json:
   - `db_provider` is `"postgres"` (PostgreSQL, the default when the key is missing or empty) or `"mysql"` (MySQL/MariaDB, `"mariadb"` is accepted too). Any other value stops the service at startup
   - Create an empty database and a user with full access to it, then fill in `db_host`, `db_port` (5432 for PostgreSQL and 3306 for MySQL/MariaDB when missing), `db_name`, `db_username` and `db_password`
