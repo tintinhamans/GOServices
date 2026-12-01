@@ -1,6 +1,9 @@
 @page "/admin/settings"
+@implements IAsyncDisposable
+@using Microsoft.AspNetCore.Components.Forms
 @inject PortalApi Api
 @inject ToastService Toasts
+@inject IJSRuntime Js
 
 <PageTitle>Message of the day · Generals Online</PageTitle>
 
@@ -41,112 +44,82 @@ else if (m_saved == null)
 else
 {
     string[] lines = (m_motd ?? "").Split('\n');
-    IReadOnlyList<PortalMotdLine> shown = PortalMotd.Parse(m_motd, SamplePlayers);
-    <section class="go-motd" aria-labelledby="motd-label">
-        <div class="go-motd-head">
-            <label for="motd" id="motd-label">Message</label>
-            <p class="go-motd-hint">
-                At most @MaximumLength characters. {0} stands for the number of players online. A line that starts with a
-                backslash and 8 hex digits, alpha, red, green and blue, takes that colour: pick one with the swatch beside the
-                line. Leave the message empty to show the default message of the service (data/motd.txt).
-            </p>
-        </div>
-        <div class="go-motd-editor">
-            <div class="go-motd-gutter" aria-label="Line colours" role="group">
-                @for (int i = 0; i < lines.Length; i++)
+    IReadOnlyList<PortalMotdRow> shown = PortalMotd.Parse(m_motd, SamplePlayers, m_theme);
+    <div class="go-motd-split">
+        <section class="go-motd" aria-labelledby="motd-label">
+            <div class="go-motd-head">
+                <label for="motd" id="motd-label">Message</label>
+                <p class="go-motd-hint">
+                    At most @MaximumLength characters. Select text and use the toolbar to colour it, make it bold or mark a link.
+                    A line that starts with # and a space is a heading. {0} stands for the number of players online. A line that
+                    starts with a backslash and 8 hex digits, alpha, red, green and blue, takes that colour for the whole line.
+                    Leave the message empty to show the default message of the service (data/motd.txt).
+                </p>
+            </div>
+            <div class="go-motd-bar" role="toolbar" aria-label="Formatting" data-testid="motd-toolbar">
+                <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" OnClick="ToggleHeadingAsync" AriaLabel="Heading" title="Heading: toggles # at the start of the line" data-testid="tool-heading">H</BbButton>
+                <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" OnClick="@(() => WrapAsync("[b]", "[/b]"))" AriaLabel="Bold" title="Bold (Ctrl+B)" data-testid="tool-bold"><strong>B</strong></BbButton>
+                <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" OnClick="@(() => WrapAsync("[link]", "[/link]"))" AriaLabel="Link" title="Link colour" data-testid="tool-link">Link</BbButton>
+                <span class="go-motd-swatches" role="group" aria-label="Colours">
+                    @foreach (string role in PortalMotd.Roles)
+                    {
+                        string pick = role;
+                        <BbButton Variant="ButtonVariant.Ghost" Class="go-motd-swatch" style="@($"--swatch: {PortalMotd.RoleColor(pick, m_theme)}")" AriaLabel="@($"Colour {pick}")" title="@pick" OnClick="@(() => WrapAsync($"[c={pick}]", "[/c]"))" data-testid="@($"tool-{pick}")" />
+                    }
+                    <input type="color" class="go-motd-picker" value="@m_pick" @onchange="PickAsync" aria-label="Custom colour" title="Custom colour" data-testid="tool-custom" />
+                </span>
+                <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" OnClick="InsertPlayersAsync" title="Inserts {0}, the players online" data-testid="tool-players">Insert players online</BbButton>
+                <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" OnClick="PickImageAsync" Disabled="@m_uploading" title="Uploads a PNG or JPEG and inserts its line" data-testid="tool-image">Insert image</BbButton>
+                <InputFile @ref="m_file" OnChange="UploadImageAsync" accept="image/png,image/jpeg" class="go-motd-file" tabindex="-1" aria-hidden="true" data-testid="tool-image-file" />
+            </div>
+            <div class="go-motd-editor">
+                <textarea @ref="m_text" id="motd" class="go-motd-text" rows="@Math.Max(lines.Length + 1, 8)" wrap="off" maxlength="@MaximumLength" spellcheck="false" autocomplete="off"
+                          placeholder="No message of the day…" value="@m_motd" @oninput="@(e => m_motd = e.Value?.ToString())" aria-describedby="motd-count" data-testid="motd"></textarea>
+            </div>
+            <p class="go-motd-count" id="motd-count">@((m_motd ?? "").Length) / @MaximumLength characters</p>
+            @if (shown.Any(r => r.Problems.Count > 0))
+            {
+                <ul class="go-motd-warnings" data-testid="motd-warnings">
+                    @for (int i = 0; i < shown.Count; i++)
+                    {
+                        foreach (PortalMotdProblem problem in shown[i].Problems)
+                        {
+                            <li><LucideIcon Name="triangle-alert" Class="bb:h-4 bb:w-4" />Line @(i + 1) @Warning(problem)</li>
+                        }
+                    }
+                </ul>
+            }
+        </section>
+
+        <section class="go-motd" aria-labelledby="preview-title">
+            <div class="go-motd-head">
+                <h2 id="preview-title" class="go-motd-title">In the game</h2>
+                <p class="go-motd-hint">@(Changed ? "Not saved yet. " : "As players see it now. ")The welcome screen's list box, with @SamplePlayers players online as a sample.</p>
+            </div>
+            <div class="go-motd-bar" role="group" aria-label="Game">
+                <BbButton Variant="@(m_theme == PortalMotdTheme.ZeroHour ? ButtonVariant.Secondary : ButtonVariant.Outline)" Size="ButtonSize.Small" OnClick="@(() => m_theme = PortalMotdTheme.ZeroHour)" aria-pressed="@(m_theme == PortalMotdTheme.ZeroHour ? "true" : "false")" data-testid="theme-zh">Zero Hour</BbButton>
+                <BbButton Variant="@(m_theme == PortalMotdTheme.Generals ? ButtonVariant.Secondary : ButtonVariant.Outline)" Size="ButtonSize.Small" OnClick="@(() => m_theme = PortalMotdTheme.Generals)" aria-pressed="@(m_theme == PortalMotdTheme.Generals ? "true" : "false")" data-testid="theme-generals">Generals</BbButton>
+            </div>
+            <div class="go-motd-game" data-theme="@(m_theme == PortalMotdTheme.Generals ? "generals" : "zerohour")" data-testid="motd-preview">
+                @if (shown.Count == 0)
                 {
-                    int at = i;
-                    string? code = PortalMotd.CodeOf(lines[i]);
-                    PortalMotdLine line = PortalMotd.ParseLine(lines[i]);
-                    <BbDropdownMenu>
-                        <BbDropdownMenuTrigger>
-                            <BbButton Variant="ButtonVariant.Ghost" Class="go-motd-swatch" style="@($"--swatch: {line.Css}")" AriaLabel="@($"Colour of line {at + 1}")" data-testid="@($"swatch-{at + 1}")" />
-                        </BbDropdownMenuTrigger>
-                        <BbDropdownMenuContent Align="PopoverAlign.Start" Class="go-admin-menu">
-                            <BbDropdownMenuLabel>Line @(at + 1)</BbDropdownMenuLabel>
-                            <BbDropdownMenuItem OnClick="@(_ => SetCode(at, null))">
-                                <span class="go-motd-chip" style="--swatch: rgb(255 255 255)" aria-hidden="true"></span>
-                                Default
-                            </BbDropdownMenuItem>
-                            @foreach (string used in Palette())
-                            {
-                                string pick = used;
-                                <BbDropdownMenuItem OnClick="@(_ => SetCode(at, pick))">
-                                    <span class="go-motd-chip" style="@($"--swatch: {PortalMotd.ParseLine("\\" + pick + "x").Css}")" aria-hidden="true"></span>
-                                    <span class="go-motd-code">@pick</span>
-                                    @if (pick == code)
-                                    {
-                                        <LucideIcon Name="check" Class="bb:h-4 bb:w-4 bb:ms-auto" />
-                                    }
-                                </BbDropdownMenuItem>
-                            }
-                            <BbDropdownMenuSeparator />
-                            <BbDropdownMenuItem OnClick="@(_ => OpenCustom(at, code))">
-                                <LucideIcon Name="palette" Class="bb:h-4 bb:w-4" />
-                                Custom colour…
-                            </BbDropdownMenuItem>
-                        </BbDropdownMenuContent>
-                    </BbDropdownMenu>
+                    <p class="go-motd-empty">Players see the default message of the service.</p>
+                }
+                else
+                {
+                    @foreach (PortalMotdRow row in shown)
+                    {
+                        if (row.ImageId != null)
+                        {
+                            <div class="go-motd-line go-motd-image"><img src="@PortalApi.MotdImageUrl(row.ImageId)" alt="" /></div>
+                            continue;
+                        }
+                        <div class="go-motd-line" style="@($"color: {row.Color}")">@if (row.Runs.Count == 0){<text>&nbsp;</text>}@foreach (PortalMotdRun run in row.Runs){<span class="@(run.Bold ? "go-motd-bold" : null)" style="@(run.Color == null ? null : $"color: {run.Color}")">@run.Text</span>}</div>
+                    }
                 }
             </div>
-            <textarea id="motd" class="go-motd-text" rows="@Math.Max(lines.Length + 1, 6)" wrap="off" maxlength="@MaximumLength" spellcheck="false" autocomplete="off"
-                      placeholder="No message of the day…" value="@m_motd" @oninput="@(e => m_motd = e.Value?.ToString())" aria-describedby="motd-count" data-testid="motd"></textarea>
-        </div>
-        <p class="go-motd-count" id="motd-count">@((m_motd ?? "").Length) / @MaximumLength characters</p>
-        @if (shown.Any(l => l.Problem != PortalMotdProblem.None))
-        {
-            <ul class="go-motd-warnings" data-testid="motd-warnings">
-                @for (int i = 0; i < shown.Count; i++)
-                {
-                    if (shown[i].Problem == PortalMotdProblem.InvalidCode)
-                    {
-                        <li><LucideIcon Name="triangle-alert" Class="bb:h-4 bb:w-4" />Line @(i + 1) starts with a backslash but no colour code, so the game cuts the 8 characters after the backslash. Start it with two backslashes to show one.</li>
-                    }
-                    else if (shown[i].Problem == PortalMotdProblem.CodeWithoutText)
-                    {
-                        <li><LucideIcon Name="triangle-alert" Class="bb:h-4 bb:w-4" />Line @(i + 1) has a colour code and no text, so the game shows the code as it is.</li>
-                    }
-                }
-            </ul>
-        }
-    </section>
-
-    <section class="go-motd" aria-labelledby="preview-title">
-        <div class="go-motd-head">
-            <h2 id="preview-title" class="go-motd-title">In the game</h2>
-            <p class="go-motd-hint">@(Changed ? "Not saved yet. " : "As players see it now. ")The welcome screen's list box at the game's width, with @SamplePlayers players online as a sample.</p>
-        </div>
-        <div class="go-motd-game" data-testid="motd-preview">
-            @if (shown.Count == 0)
-            {
-                <p class="go-motd-empty">Players see the default message of the service.</p>
-            }
-            else
-            {
-                @foreach (PortalMotdLine line in shown)
-                {
-                    <div class="go-motd-line" style="@($"color: {line.Css}")">@line.Text</div>
-                }
-            }
-        </div>
-    </section>
-
-    <BbDialog @bind-Open="m_customOpen">
-        <BbDialogContent>
-            <BbDialogHeader>
-                <BbDialogTitle>Colour of line @(m_customLine + 1)</BbDialogTitle>
-                <BbDialogDescription>Pick a colour, or type 8 hex digits: alpha, red, green and blue.</BbDialogDescription>
-            </BbDialogHeader>
-            <div class="go-motd-custom">
-                <input type="color" class="go-motd-picker" value="@("#" + CustomRgb())" @oninput="@(e => m_custom = "ff" + (e.Value?.ToString() ?? "").TrimStart('#'))" aria-label="Colour" />
-                <BbInput @bind-Value="m_custom" UpdateTiming="UpdateTiming.Immediate" MaxLength="8" AriaLabel="Colour code" AriaInvalid="@(PortalMotd.IsCode(m_custom ?? "") ? null : true)" Class="go-motd-code" autocomplete="off" spellcheck="false" />
-            </div>
-            <BbDialogFooter>
-                <BbButton Variant="ButtonVariant.Outline" OnClick="@(() => m_customOpen = false)">Cancel</BbButton>
-                <BbButton OnClick="ApplyCustom" Disabled="@(!PortalMotd.IsCode(m_custom ?? ""))">Use this colour</BbButton>
-            </BbDialogFooter>
-        </BbDialogContent>
-    </BbDialog>
+        </section>
+    </div>
 }
 
 @code {
@@ -155,47 +128,35 @@ else
 
     private const int SamplePlayers = 1234;
 
-    private static readonly string[] s_suggested = ["ffff7f2f", "ffff0000"];
+    // MotdImages.MaximumBytes on the host
+    private const int MaximumImageBytes = 262144;
 
     private PortalSettings? m_saved;
     private string? m_motd;
     private string? m_error;
     private bool m_saving;
 
-    private bool m_customOpen;
-    private int m_customLine;
-    private string? m_custom;
+    private PortalMotdTheme m_theme = PortalMotdTheme.ZeroHour;
+    private string m_pick = "#ff8800";
+    private ElementReference m_text;
+    private IJSObjectReference? m_module;
+    private DotNetObjectReference<Settings>? m_self;
+    private bool m_attached;
+    private InputFile? m_file;
+    private bool m_uploading;
 
     private PortalSessionInfo Session => Api.Session!;
 
     private bool Changed => (m_motd ?? "") != (m_saved?.Motd ?? "");
 
-    private IEnumerable<string> Palette() => PortalMotd.CodesOf(m_motd).Concat(s_suggested).Distinct(StringComparer.Ordinal);
-
-    private void SetCode(int line, string? code)
+    private static string Warning(PortalMotdProblem problem) => problem switch
     {
-        string[] lines = (m_motd ?? "").Split('\n');
-        if (line < lines.Length)
-        {
-            lines[line] = PortalMotd.WithCode(lines[line], code);
-            m_motd = String.Join('\n', lines);
-        }
-    }
-
-    private void OpenCustom(int line, string? code)
-    {
-        m_customLine = line;
-        m_custom = code ?? PortalMotd.DefaultCode;
-        m_customOpen = true;
-    }
-
-    private string CustomRgb() => PortalMotd.IsCode(m_custom ?? "") ? m_custom![2..] : "ffffff";
-
-    private void ApplyCustom()
-    {
-        SetCode(m_customLine, m_custom);
-        m_customOpen = false;
-    }
+        PortalMotdProblem.InvalidCode => "starts with a backslash but no colour code, so the game shows the line as written. Start it with two backslashes to show one backslash.",
+        PortalMotdProblem.CodeWithoutText => "has a colour code and no text, so the game shows the code as it is.",
+        PortalMotdProblem.ExtraImage => $"is an image line after the {PortalMotd.MaximumImages}th, so the game shows it as written. A message shows at most {PortalMotd.MaximumImages} images.",
+        PortalMotdProblem.UnknownTag =>"has a tag the game does not know or cannot use here, so it shows it as written. Write [[ to show one bracket.",
+        _ => "has a colour, bold or link tag that is never closed, so it stays on to the end of the line."
+    };
 
     protected override async Task OnInitializedAsync()
     {
@@ -208,6 +169,112 @@ else
         m_saved = answer.Value;
         m_motd = m_saved?.Motd;
         m_error = answer.Ok ? null : answer.Error;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (m_attached || m_saved == null || m_error != null || !Session.Can(PortalPermissions.SettingsManage))
+        {
+            return;
+        }
+        m_attached = true;
+        m_self = DotNetObjectReference.Create(this);
+        m_module = await Js.InvokeAsync<IJSObjectReference>("import", "/portal/motd-editor.js");
+        await m_module.InvokeVoidAsync("attach", m_text, m_self);
+    }
+
+    [JSInvokable]
+    public async Task BoldFromKeyboard()
+    {
+        await WrapAsync("[b]", "[/b]");
+        StateHasChanged();
+    }
+
+    // The edit runs on the text and the selection of the textarea, then the new text and selection go back to it
+    private async Task EditAsync(Func<string, int, int, (string Text, int Start, int End)> edit)
+    {
+        if (m_module == null)
+        {
+            return;
+        }
+        int[] selection = await m_module.InvokeAsync<int[]>("getSelection", m_text);
+        string text = m_motd ?? "";
+        int start = Math.Clamp(selection[0], 0, text.Length);
+        int end = Math.Clamp(selection[1], start, text.Length);
+        (string next, int nextStart, int nextEnd) = edit(text, start, end);
+        if (next.Length > MaximumLength)
+        {
+            return;
+        }
+        m_motd = next;
+        await m_module.InvokeVoidAsync("setValue", m_text, next, nextStart, nextEnd);
+    }
+
+    private Task WrapAsync(string open, string close)
+        => EditAsync((t, s, e) => (t[..s] + open + t[s..e] + close + t[e..], s + open.Length, e + open.Length));
+
+    private Task InsertPlayersAsync()
+        => EditAsync((t, s, e) => (t[..s] + "{0}" + t[e..], s + 3, s + 3));
+
+    private Task ToggleHeadingAsync() => EditAsync((t, s, e) =>
+    {
+        int lineStart = s == 0 ? 0 : t.LastIndexOf('\n', s - 1) + 1;
+        if (t.AsSpan(lineStart).StartsWith("# "))
+        {
+            return (t.Remove(lineStart, 2), Math.Max(s - 2, lineStart), Math.Max(e - 2, lineStart));
+        }
+        return (t.Insert(lineStart, "# "), s + 2, e + 2);
+    });
+
+    private async Task PickImageAsync()
+    {
+        if (m_module != null && m_file?.Element is ElementReference input)
+        {
+            await m_module.InvokeVoidAsync("click", input);
+        }
+    }
+
+    // The image line goes on a line of its own at the cursor
+    private async Task UploadImageAsync(InputFileChangeEventArgs e)
+    {
+        IBrowserFile file = e.File;
+        if (file.Size > MaximumImageBytes)
+        {
+            Toasts.Error($"The image is larger than {MaximumImageBytes / 1024} KB.", "Not uploaded");
+            return;
+        }
+
+        m_uploading = true;
+        PortalAnswer<PortalMotdImage> answer;
+        try
+        {
+            await using Stream stream = file.OpenReadStream(MaximumImageBytes);
+            answer = await Api.UploadMotdImageAsync(stream, file.ContentType);
+        }
+        finally
+        {
+            m_uploading = false;
+        }
+
+        if (!answer.Ok)
+        {
+            // the host answers an image problem as a sentence, anything else as a code
+            Toasts.Error(answer.Error!.Contains(' ') ? answer.Error : PortalText.Error(answer.Error), "Not uploaded");
+            return;
+        }
+        string line = $"[img={answer.Value!.Id}]";
+        await EditAsync((t, s, _) =>
+        {
+            string before = s > 0 && t[s - 1] != '\n' ? "\n" : "";
+            int caret = s + before.Length + line.Length + 1;
+            return (t[..s] + before + line + "\n" + t[s..], caret, caret);
+        });
+    }
+
+    private Task PickAsync(ChangeEventArgs e)
+    {
+        m_pick = e.Value?.ToString() ?? m_pick;
+        return WrapAsync($"[c={m_pick.ToUpperInvariant()}]", "[/c]");
     }
 
     private async Task SaveAsync()
@@ -225,6 +292,15 @@ else
         else
         {
             Toasts.Error(PortalText.Error(answer.Error), "Not saved");
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        m_self?.Dispose();
+        if (m_module != null)
+        {
+            await m_module.DisposeAsync();
         }
     }
 }

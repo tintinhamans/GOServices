@@ -36,6 +36,8 @@ namespace GenOnlineService.Portal.Client
 		public bool Ok => Error == null && Value != null;
 	}
 
+	public sealed record PortalMotdImage(string Id, int Width, int Height);
+
 	public readonly record struct PortalFlagOutcome<T>(T? Value, string? Error, string? Field) where T : class
 	{
 		public bool Ok => Error == null && Value != null;
@@ -232,6 +234,35 @@ namespace GenOnlineService.Portal.Client
 			// an explicit null clears the row, a dictionary writes it where the options would leave a null property out
 			var body = new Dictionary<string, string?> { ["motd"] = String.IsNullOrEmpty(motd) ? null : motd };
 			return SendForAsync<PortalSettings>(HttpMethod.Put, PortalRoutes.Settings, body);
+		}
+
+		// Where the host serves a stored message of the day image, to staff with settings.manage
+		public static string MotdImageUrl(string id) => $"api/v1/motd-images/{id}";
+
+		// The body is the raw file; a refusal brings the host's sentence as the error, such as that the image is too big
+		public async Task<PortalAnswer<PortalMotdImage>> UploadMotdImageAsync(Stream file, string contentType)
+		{
+			PortalSessionInfo? session = await LoadSessionAsync();
+			if (session == null)
+			{
+				return new PortalAnswer<PortalMotdImage>(null, "unauthorized");
+			}
+
+			using var content = new StreamContent(file);
+			content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(contentType);
+			using var request = new HttpRequestMessage(HttpMethod.Post, "api/v1/application/motd-images") { Content = content };
+			request.Headers.Add(session.CsrfHeader, session.CsrfToken);
+			using HttpResponseMessage response = await m_http.SendAsync(request);
+			if (response.IsSuccessStatusCode)
+			{
+				return new PortalAnswer<PortalMotdImage>(await response.Content.ReadFromJsonAsync<PortalMotdImage>(PortalJson.Options), null);
+			}
+			if (response.StatusCode == HttpStatusCode.Unauthorized)
+			{
+				SignIn();
+				return new PortalAnswer<PortalMotdImage>(null, "unauthorized");
+			}
+			return new PortalAnswer<PortalMotdImage>(null, await ErrorOfAsync(response));
 		}
 
 		public Task<PortalAnswer<PortalAnnouncementResult>> SendAnnouncementAsync(string message)
