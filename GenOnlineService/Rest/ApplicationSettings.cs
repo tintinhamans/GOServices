@@ -132,6 +132,10 @@ namespace GenOnlineService.Rest
 						}
 						await Database.Moderation.AddAuditEntry(db, actor, ModerationActions.SettingUpdate, AuditTargetKinds.Setting, null, null, new { key, value });
 					}
+					if (changes.TryGetValue(SettingKeys.Motd, out string? motd))
+					{
+						await MotdImages.PruneAsync(db, motd);
+					}
 					await tx.CommitAsync();
 				}
 			}
